@@ -1,8 +1,15 @@
+#include <QAction>
+#include <QApplication>
 #include <QCloseEvent>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QSettings>
+#include <QShowEvent>
+#include <QTextCursor>
+#include <QTextDocument>
 
 #include "mainwindow.hpp"
 #include "ui_mainwindow.h"
@@ -14,16 +21,19 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
 {
     ui->setupUi(this);
 
-    singleInstance = new SingleInstance((QWidget*)this, QStringLiteral(PROG_NAME));
-
     saveTimer.setSingleShot(true);
     saveTimer.setInterval(SAVE_INTERVAL_MS);
     connect(&saveTimer, &QTimer::timeout, this, &MainWindow::saveState);
 
+    connect(ui->textArea, &QPlainTextEdit::cursorPositionChanged,
+            this, &MainWindow::onCursorPositionChanged);
+    connect(ui->textArea, &QPlainTextEdit::textChanged,
+            this, &MainWindow::onTextChanged);
+
     loadSettings();
 
     setMinimumSize(240, 360);
-    setWindowIcon(QIcon(":/images/" PROG_NAME ".svg"));
+    setWindowIcon(QIcon(QString::fromLatin1(":/images/" PROG_NAME ".svg")));
 
     applyStyle();
     ui->textArea->setFrameStyle(QFrame::NoFrame);
@@ -42,18 +52,49 @@ void MainWindow::applyStyle(void)
 {
     QString styleSheet;
 
-    QFile styleFile(":/stylesheets/" PROG_NAME ".qss");
+    QFile styleFile(QString::fromLatin1(":/stylesheets/" PROG_NAME ".qss"));
     if (styleFile.open(QFile::ReadOnly)) {
-        styleSheet = QLatin1String(styleFile.readAll());
+        styleSheet = QString::fromUtf8(styleFile.readAll());
     }
 
-    QFileInfo settingsFileInfo(settings->fileName());
-    QFile customStyleFile(settingsFileInfo.absolutePath() + QDir::separator() + PROG_NAME ".qss");
+    const QFileInfo settingsFileInfo(settings->fileName());
+    QFile customStyleFile(settingsFileInfo.absolutePath()
+                          + QLatin1Char('/')
+                          + QString::fromLatin1(PROG_NAME ".qss"));
     if (customStyleFile.open(QFile::ReadOnly)) {
-        styleSheet += QLatin1String(customStyleFile.readAll());
+        styleSheet += QString::fromUtf8(customStyleFile.readAll());
     }
 
     ui->textArea->setStyleSheet(styleSheet);
+}
+
+bool MainWindow::writeNotesFile(const QString &text) const
+{
+    const QFileInfo notesInfo(notesFilePath);
+    QDir().mkpath(notesInfo.absolutePath());
+
+    QSaveFile file(notesFilePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        qWarning() << "Failed to open notes file for writing:"
+                   << notesFilePath << file.errorString();
+        return false;
+    }
+
+    const QByteArray utf8 = text.toUtf8();
+    if (file.write(utf8) != utf8.size()) {
+        qWarning() << "Failed to write notes file:"
+                   << notesFilePath << file.errorString();
+        file.cancelWriting();
+        return false;
+    }
+
+    if (!file.commit()) {
+        qWarning() << "Failed to commit notes file:"
+                   << notesFilePath << file.errorString();
+        return false;
+    }
+
+    return true;
 }
 
 void MainWindow::loadSettings(void)
@@ -61,46 +102,71 @@ void MainWindow::loadSettings(void)
     // Parented to this window, so it is cleaned up automatically
     settings = new QSettings(QSettings::IniFormat,
                              QSettings::UserScope,
-                             PROG_NAME,
-                             PROG_NAME,
+                             QString::fromLatin1(PROG_NAME),
+                             QString::fromLatin1(PROG_NAME),
                              this);
 
-    if (settings->contains("text")) {
-        ui->textArea->setPlainText(settings->value("text").toString());
+    const QFileInfo settingsInfo(settings->fileName());
+    notesFilePath = settingsInfo.absolutePath()
+                    + QLatin1Char('/')
+                    + QStringLiteral("notes.txt");
+
+    QFile notesFile(notesFilePath);
+    if (notesFile.exists()) {
+        if (notesFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            ui->textArea->setPlainText(QString::fromUtf8(notesFile.readAll()));
+        } else {
+            qWarning() << "Failed to open notes file for reading:"
+                       << notesFilePath << notesFile.errorString();
+        }
+    } else if (settings->contains(QStringLiteral("text"))) {
+        // One-time migration from legacy doer.ini text key to plain UTF-8 notes.txt
+        const QString legacyText = settings->value(QStringLiteral("text")).toString();
+        ui->textArea->setPlainText(legacyText);
+        if (writeNotesFile(legacyText)) {
+            settings->remove(QStringLiteral("text"));
+            settings->sync();
+        }
     }
 
-    if (settings->contains("cursor")) {
-        QTextCursor newCursor = ui->textArea->textCursor();
-        newCursor.setPosition(settings->value("cursor").toInt());
+    if (settings->contains(QStringLiteral("geometry"))) {
+        restoreGeometry(QByteArray::fromHex(settings->value(QStringLiteral("geometry")).toByteArray()));
+    }
 
-        if (settings->contains("cursor_end")) {
-            newCursor.setPosition(settings->value("cursor_end").toInt(),
-                                  QTextCursor::KeepAnchor);
+    if (settings->contains(QStringLiteral("cursor"))) {
+        const int maxPos = qMax(0, ui->textArea->document()->characterCount() - 1);
+        const int anchor = qBound(0, settings->value(QStringLiteral("cursor")).toInt(), maxPos);
+        QTextCursor newCursor = ui->textArea->textCursor();
+        newCursor.setPosition(anchor);
+
+        if (settings->contains(QStringLiteral("cursor_end"))) {
+            const int pos = qBound(0, settings->value(QStringLiteral("cursor_end")).toInt(), maxPos);
+            newCursor.setPosition(pos, QTextCursor::KeepAnchor);
         }
 
         ui->textArea->setTextCursor(newCursor);
-        ui->textArea->ensureCursorVisible();
-    }
-
-    if (settings->contains("geometry")) {
-        restoreGeometry(QByteArray::fromHex(settings->value("geometry").toByteArray()));
     }
 }
 
 void MainWindow::bindShortcuts(void)
 {
-    struct { QKeySequence key; const char *slot; } bindings[] = {
-        { QKeySequence("Ctrl+F"),          SLOT(toggleFullScreen()) },
-        { QKeySequence(Qt::Key_F11),       SLOT(toggleFullScreen()) },
-        { QKeySequence(Qt::Key_Escape),    SLOT(exitFullScreen())   },
-        { QKeySequence("Ctrl+Q"),          SLOT(quitApplication())  },
+    struct Binding {
+        QKeySequence key;
+        void (MainWindow::*slot)(void);
+    };
+
+    const Binding bindings[] = {
+        { QKeySequence(QStringLiteral("Ctrl+F")), &MainWindow::toggleFullScreen },
+        { QKeySequence(Qt::Key_F11),              &MainWindow::toggleFullScreen },
+        { QKeySequence(Qt::Key_Escape),           &MainWindow::exitFullScreen   },
+        { QKeySequence(QStringLiteral("Ctrl+Q")), &MainWindow::quitApplication  },
     };
 
     for (const auto &b : bindings) {
         QAction *action = new QAction(this);
         action->setShortcut(b.key);
         addAction(action);
-        connect(action, SIGNAL(triggered()), this, b.slot);
+        connect(action, &QAction::triggered, this, b.slot);
     }
 }
 
@@ -116,18 +182,31 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QMainWindow::closeEvent(event);
 }
 
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+
+    if (initialShow) {
+        initialShow = false;
+        ui->textArea->ensureCursorVisible();
+    }
+}
+
 // Both handlers only mark state as changed and arm the timer: no disk I/O here.
 // The timer is not restarted if already running, so continuous typing still
 // gets saved every SAVE_INTERVAL_MS (throttle, not debounce).
 
-void MainWindow::on_textArea_cursorPositionChanged(void)
+void MainWindow::onCursorPositionChanged(void)
 {
-    if (ready && !saveTimer.isActive()) {
-        saveTimer.start();
+    if (ready) {
+        cursorDirty = true;
+        if (!saveTimer.isActive()) {
+            saveTimer.start();
+        }
     }
 }
 
-void MainWindow::on_textArea_textChanged(void)
+void MainWindow::onTextChanged(void)
 {
     if (ready) {
         textDirty = true;
@@ -139,34 +218,54 @@ void MainWindow::on_textArea_textChanged(void)
 
 void MainWindow::saveState(void)
 {
+    saveStateInternal(false);
+}
+
+void MainWindow::flushState(void)
+{
+    saveTimer.stop();
+    saveStateInternal(true);
+}
+
+void MainWindow::saveStateInternal(const bool includeGeometry)
+{
     if (textDirty) {
-        settings->setValue("text", ui->textArea->toPlainText());
-        textDirty = false;
+        if (writeNotesFile(ui->textArea->toPlainText())) {
+            textDirty = false;
+        }
     }
 
-    const QTextCursor cursor = ui->textArea->textCursor();
-    settings->setValue("cursor", cursor.selectionStart());
-    settings->setValue("cursor_end", cursor.selectionEnd());
-    settings->sync();
+    bool settingsChanged = false;
+    if (cursorDirty || includeGeometry) {
+        const QTextCursor cursor = ui->textArea->textCursor();
+        settings->setValue(QStringLiteral("cursor"), cursor.anchor());
+        settings->setValue(QStringLiteral("cursor_end"), cursor.position());
+        cursorDirty = false;
+        settingsChanged = true;
+    }
+
+    if (includeGeometry) {
+        settings->setValue(QStringLiteral("geometry"), QString::fromLatin1(saveGeometry().toHex()));
+        settingsChanged = true;
+    }
+
+    if (settingsChanged) {
+        settings->sync();
+    }
 }
 
 void MainWindow::quitApplication(void)
 {
-    saveTimer.stop();
-    saveState();
+    if (shuttingDown) {
+        return;
+    }
+    shuttingDown = true;
 
-    settings->setValue("geometry", QString(saveGeometry().toHex()));
-    settings->sync();
-
+    flushState();
     QApplication::quit();
 }
 
 void MainWindow::toggleFullScreen(void)
 {
     setWindowState(windowState() ^ Qt::WindowFullScreen);
-}
-
-bool MainWindow::isAlreadyRunning(void)
-{
-    return singleInstance->isAlreadyRunning(true);
 }
