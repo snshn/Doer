@@ -1,11 +1,10 @@
 #pragma once
 
-#include <QAction>
 #include <QMainWindow>
-#include <QSettings>
+#include <QString>
 #include <QTimer>
 
-#include "singleinstance.hpp"
+class QSettings;
 
 namespace Ui {
     class MainWindow;
@@ -16,36 +15,41 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget *parent = Q_NULLPTR);
-    ~MainWindow(void);
+    explicit MainWindow(QWidget *parent = nullptr);
+    ~MainWindow(void) override;
 
-    bool isAlreadyRunning(void);
+    void flushState(void);
+
+public slots:
+    void quitApplication(void);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
-    // void moveEvent(QMoveEvent *event) override;
-    // void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private slots:
-    void on_textArea_cursorPositionChanged(void);
-    void on_textArea_textChanged(void);
+    void onCursorPositionChanged(void);
+    void onTextChanged(void);
 
     void saveState(void);
     void exitFullScreen(void);
-    void quitApplication(void);
     void toggleFullScreen(void);
 
 private:
     void applyStyle(void);
     void bindShortcuts(void);
     void loadSettings(void);
+    bool writeNotesFile(const QString &text) const;
+    void saveStateInternal(bool includeGeometry);
 
     Ui::MainWindow *ui;
-    SingleInstance *singleInstance = Q_NULLPTR;
-    QSettings *settings = Q_NULLPTR;
+    QSettings *settings = nullptr;
+    QString notesFilePath;
     QTimer saveTimer;
-    // QByteArray windowGeometry;
 
     bool ready = false;
     bool textDirty = false;
+    bool cursorDirty = false;
+    bool initialShow = true;
+    bool shuttingDown = false;
 };

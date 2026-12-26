@@ -1,15 +1,15 @@
-!win:!mac {
-    LIBS += -lX11 -lXfixes -lXinerama -lXext -lXcomposite
+QT           += core gui network widgets
+CONFIG       += c++17
+
+unix:!macx {
+    CONFIG += link_pkgconfig
+    packagesExist(x11) {
+        PKGCONFIG += x11
+        DEFINES   += DOER_HAS_X11
+    }
 }
 
-QT           += core
-CONFIG       += c++11
-TEMPLATE      = lib
-
-INC_DIR       = inc
-SRC_DIR       = src
-
-INCLUDEPATH  += $${PWD}/$${INC_DIR}
+INCLUDEPATH  += $${PWD}/inc
 
 HEADERS      += $${PWD}/inc/singleinstance.hpp
 

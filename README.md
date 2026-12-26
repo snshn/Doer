@@ -19,7 +19,7 @@ Use [doer.qss](res/stylesheets/doer.qss) as a reference.
 
     Ctrl+Q:       Exit the program
     Ctrl+F / F11: Toggle fullscreen
-    Esc:          Exit fullscreen / hide to tray
+    Esc:          Exit fullscreen
 
 
 ## Build

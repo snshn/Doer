@@ -9,7 +9,7 @@ VERSION_PATCH = 0
 VERSION       = $${VERSION_MAJOR}.$${VERSION_MINOR}.$${VERSION_PATCH}
 
 QT           += core gui network widgets
-CONFIG       += c++11
+CONFIG       += c++17
 TEMPLATE      = app
 
 DESTDIR       = build
@@ -39,7 +39,7 @@ OTHER_FILES  += $${RES_DIR}/images/background.png \
                 $${RES_DIR}/images/$${PROG_NAME}.svg \
                 $${RES_DIR}/stylesheets/doer.qss
 
-QMAKE_CLEAN  += -r $${DESTDIR}/$${PROG_NAME}
+QMAKE_CLEAN  += $${DESTDIR}/$${PROG_NAME}
 
 DEFINES      += PROG_NAME=\\\"$${PROG_NAME}\\\"
 
